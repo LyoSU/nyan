@@ -171,15 +171,15 @@ def test_more_on_this_links_into_the_readers_own_channel(tmp_path: Any, channels
     )
 
 
-def test_breaking_has_a_label_and_rings(tmp_path: Any, channels: Channels) -> None:
+def test_breaking_rings_without_a_label(tmp_path: Any, channels: Channels) -> None:
     cluster = story("Сили оборони вночі збили 144 ворожі цілі")
     cluster.level = "breaking"
 
     post = make_renderer(tmp_path, channels, **ALL_ON).render_cluster(cluster, "main")
 
     assert post is not None and post.blocks is not None
-    assert post.blocks[0] == {"type": "paragraph", "text": {"type": "bold", "text": "🔴 Важливо"}}
-    assert post.blocks[1]["type"] == "heading", "the label is its own line above the headline"
+    assert post.blocks[0]["type"] == "heading", "no label line above the headline"
+    assert "Важливо" not in str(post.blocks)
     assert post.notify is True
 
 
@@ -427,19 +427,6 @@ def test_a_channels_own_quote_marks_do_not_go_into_our_quote(
         " і викликав медиків > не маркер.\nНападнику повідомили про підозру.",
     ]
     assert without_quote_marks({"type": "bold", "text": "> Х"}) == {"type": "bold", "text": "Х"}
-
-
-def test_the_label_of_an_important_post_comes_from_the_config(
-    tmp_path: Any, channels: Channels
-) -> None:
-    cluster = story()
-    cluster.level = "breaking"
-    config = {"presentation": {**ALL_ON["presentation"], "breaking_label": "Головне"}}
-
-    post = make_renderer(tmp_path, channels, **config).render_cluster(cluster, "main")
-
-    assert post is not None and post.blocks is not None
-    assert post.blocks[0]["text"] == {"type": "bold", "text": "Головне"}
 
 
 def test_an_update_shows_the_author_each_channels_latest_post() -> None:

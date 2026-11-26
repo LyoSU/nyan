@@ -405,10 +405,6 @@ def is_attributed(block: Block) -> bool:
     return text == title or (isinstance(text, list) and bool(text) and text[0] == title)
 
 
-# Said on its own line above a breaking post's headline, unless the config says otherwise.
-BREAKING_LABEL = "🔴 Важливо"
-
-
 def is_byline(block: Block) -> bool:
     """The "— Channel" line `render_credit` puts under a quoted text."""
     text = block.get("text")
@@ -477,10 +473,6 @@ class Renderer:
         # The legend of source marks on short lines, not one that runs off a
         # phone screen.
         self.short_legend = bool(presentation.get("short_legend"))
-        # The line above a post the editor called important. "Важливо", not
-        # "Терміново": the post is read hours later, when "urgent" is no
-        # longer true and "important" still is.
-        self.breaking_label = str(presentation.get("breaking_label") or BREAKING_LABEL)
         # The author lays out the body (tables, folded quotes, where the media
         # goes) and, with `vision`, sees the pictures it decides on. A post
         # laid out this way carries the old-template version of itself for
@@ -710,20 +702,16 @@ class Renderer:
     def render_level(
         self, blocks: list[Block], level: str, keep_media: bool = False
     ) -> list[Block]:
-        """Breaking gets a label and a sound; minor is set short.
+        """Breaking is left as it is and only rings; minor is set short.
 
         The headline keeps its size at every level: size used to signal
         "breaking" and read as a glitch, because the flag behind it fired on
-        most stories. The label says it in words, and only the editor sets it.
+        most stories. A label above the headline said it in words, but mostly
+        told the reader nothing, so a breaking post differs only by its sound.
         A minor story keeps its first paragraph and folds the rest away, and
         a quoted channel's text goes into a collapsed quotation under its
         name, so the post takes two or three lines of the feed.
         """
-        if level == "breaking":
-            # 🔴, not ⚡: the headline prompts put ⚡ on power outages, so a
-            # reader already takes it for energy, and an outage post would show
-            # two. No `marked`: highlighted, the line reads as a small badge.
-            return [rich.paragraph(rich.bold(self.breaking_label)), *blocks]
         if level != "minor":
             return blocks
         result: list[Block] = []
