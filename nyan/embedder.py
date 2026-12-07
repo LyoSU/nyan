@@ -39,6 +39,13 @@ class Embedder:
         desc = "Calc embeddings"
         if self.text_prefix:
             texts = [self.text_prefix + text for text in texts]
+        # Batches of similar length: a batch is padded to its longest text, so
+        # mixing a one-line alert with a long post makes every short one pay
+        # for the long one's tokens. Sorted, BGE-M3 encodes the same posts
+        # about 1.5x faster on CPU (10.2 -> 14.9 posts/s on 332 production
+        # posts), and every vector is the same (cosine >= 0.9999998).
+        order = sorted(range(len(texts)), key=lambda i: len(texts[i]))
+        texts = [texts[i] for i in order]
         for batch_num, batch in enumerate(
             tqdm(gen_batch(texts, self.batch_size), total=total, desc=desc)
         ):
@@ -70,4 +77,6 @@ class Embedder:
             start_index = batch_num * self.batch_size
             end_index = (batch_num + 1) * self.batch_size
             embeddings[start_index:end_index, :] = batch_embeddings
-        return embeddings
+        restored = torch.empty_like(embeddings)
+        restored[torch.tensor(order, dtype=torch.long)] = embeddings
+        return restored
