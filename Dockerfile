@@ -25,9 +25,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /opt/venv /opt/venv
+# HF_HOME inside the mounted models volume: transformers' own downloads (e5,
+# BGE-M3, SigLIP, ~5 GB) otherwise land in the container's home and are fetched
+# again by every new container, that is, by every deploy.
 ENV PATH="/opt/venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1
+    PYTHONDONTWRITEBYTECODE=1 \
+    HF_HOME=/app/models/hf
 
 WORKDIR /app
 
