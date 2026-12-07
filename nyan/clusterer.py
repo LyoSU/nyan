@@ -43,9 +43,12 @@ class Clusterer:
             cluster.add(docs[0])
             return [cluster]
 
-        distances = self.calc_distances(docs)
+        vectors, key = self.select_vectors(docs)
+        distances = self.calc_distances(docs, vectors)
 
-        clustering = AgglomerativeClustering(**self.config["clustering"])
+        clustering = AgglomerativeClustering(
+            **{**self.config["clustering"], "distance_threshold": self.threshold(key)}
+        )
         labels = clustering.fit_predict(distances).tolist()
         if published:
             labels = self.hold_published_together(docs, labels, published)
@@ -108,8 +111,93 @@ class Clusterer:
                 held[index] = home
         return held
 
-    def calc_distances(self, docs: list[Document]) -> NDArray[Any]:
+    def threshold(self, key: str) -> float:
+        """The distance at which clusters stop merging, for vectors named `key`.
+
+        Each vector space has its own: cosine scales differ between models, so a
+        threshold is only meaningful next to the vectors it was tuned on. A key
+        without an entry falls back to `clustering.distance_threshold`, which is
+        what a config written before there was more than one space carries.
+        """
+        thresholds: dict[str, float] = self.config.get("distance_thresholds", {})
+        if key in thresholds:
+            return float(thresholds[key])
+        return float(self.config["clustering"]["distance_threshold"])
+
+    def select_vectors(self, docs: list[Document]) -> tuple[NDArray[Any], str]:
+        """The text vectors the window is clustered by, and the key they carry.
+
+        `clustering_embedding` (BGE-M3) when every document has one from the
+        same model and the config knows its threshold; `embedding` (e5) for
+        everyone otherwise. Never a mix of the two: cosine between vectors of
+        two different models means nothing, and a matrix that holds both would
+        cluster on noise for exactly the pairs that cross.
+
+        Why a second model for this one step, and only for it: measured on
+        24 hours of production (4 505 news posts, 9.37 M cross-channel pairs
+        under 12 h apart), e5 at cosine ≥ 0.90 — the distance 0.1 this used to
+        run at — and BGE-M3 at cosine ≥ 0.65 nominate the same 40 202 pairs.
+        They agree on 33 223; each proposes 6 979 the other does not. A blind
+        judge, asked only "the same specific event or not", found e5's extra
+        pairs to be one event 11 % of the time (11/98) and BGE-M3's 64 %
+        (63/98). e5's extras are mostly different events written to one
+        template — alerts, strikes, statements — which is the failure mode that
+        glues unrelated posts into one story. Everything else that reads text
+        vectors (the category head, titles, the editor, relations, media,
+        centroids, attaching late documents) stays on e5: its thresholds were
+        tuned there and the category head was trained there.
+
+        The threshold, 0.35 in `distance_thresholds`, is where the pairwise
+        equivalence above puts it (cosine 0.65), and the clustering confirms it
+        (`scripts/calibrate_clustering_embedder.py`, same window, image bonus
+        off on both sides). e5 at 0.1 makes 595 stories of two or more channels
+        holding 3 219 posts, by channel count 273 / 160 / 86 / 45 / 31 for
+        2 / 3–4 / 5–9 / 10–19 / 20+; BGE-M3 at 0.35 makes 579 holding 3 316,
+        255 / 158 / 86 / 49 / 31. Where they differ, BGE-M3 mostly folds an
+        English or Russian report, or a casualty update, into the story e5 left
+        it beside. Going from 0.32 to 0.35 only joined pieces of one event;
+        going on to 0.38 starts joining different statements of one speaker
+        and different strikes on one district.
+
+        The fallback is what runs when the annotator has no clustering embedder
+        configured, or when one document in the window somehow arrived without
+        the vector — the daemon fills missing ones before this, so it is a
+        warning, not a path the window should take.
+        """
+        assert docs[0].embedding
+        keys = {doc.clustering_embedding_key for doc in docs if doc.clustering_embedding}
+        thresholds: dict[str, float] = self.config.get("distance_thresholds", {})
+        complete = all(doc.clustering_embedding for doc in docs)
+        if complete and len(keys) == 1:
+            key = keys.pop()
+            if key in thresholds:
+                return self.stack([doc.clustering_embedding for doc in docs]), key
+            logging.warning("No distance threshold for %s vectors, clustering on e5", key)
+        elif keys:
+            missing = sum(1 for doc in docs if not doc.clustering_embedding)
+            logging.warning(
+                "%d of %d documents lack a clustering vector (keys %s), clustering on e5",
+                missing,
+                len(docs),
+                sorted(str(key) for key in keys),
+            )
+        return self.stack([doc.embedding for doc in docs]), docs[0].embedding_key
+
+    @staticmethod
+    def stack(vectors: list[list[float] | None]) -> NDArray[Any]:
+        assert vectors[0]
+        matrix = np.zeros((len(vectors), len(vectors[0])), dtype=np.float32)
+        for i, vector in enumerate(vectors):
+            matrix[i, :] = vector
+        return matrix
+
+    def calc_distances(
+        self, docs: list[Document], vectors: NDArray[Any] | None = None
+    ) -> NDArray[Any]:
         """Pairwise cosine distances, adjusted by the configured penalties.
+
+        `vectors` are row-aligned with `docs`; by default, whatever
+        `select_vectors` picks.
 
         Written as whole-matrix numpy operations rather than a loop over pairs:
         a day of crawling is thousands of documents, and the pair count grows
@@ -122,11 +210,9 @@ class Clusterer:
         ntp_issues = set(config.get("no_time_penalty_issues", tuple()))
         image_bonus = config.get("image_bonus", 0.0)
 
-        assert docs[0].embedding
-        dim = len(docs[0].embedding)
-        embeddings = np.zeros((len(docs), dim), dtype=np.float32)
-        for i, doc in enumerate(docs):
-            embeddings[i, :] = doc.embedding
+        if vectors is None:
+            vectors, _ = self.select_vectors(docs)
+        embeddings = vectors
         try:
             distances = pairwise_distances(
                 embeddings, metric="cosine", ensure_all_finite=False

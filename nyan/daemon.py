@@ -425,6 +425,14 @@ class Daemon:
                 len(remaining_docs),
             )
 
+        # Annotations cached before the clustering embedder existed, or under
+        # another clustering model, get that one vector added and written back,
+        # rather than being re-annotated whole or left for the clusterer to
+        # fall back on e5 with. A deploy pays for the window once.
+        refilled = self.annotator.fill_clustering_embeddings(all_annotated_docs)
+        if refilled and mongo_config_path:
+            write_annotated_documents_mongo(mongo_config_path, refilled)
+
         if remaining_docs:
             annotated_docs = self.annotator(remaining_docs)
             all_annotated_docs += annotated_docs

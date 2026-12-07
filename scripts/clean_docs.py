@@ -20,6 +20,7 @@ def main(
     channels = Channels(channels_path)
     annotator = Annotator(annotator_config, channels)
     annotator.embedder = None
+    annotator.clustering_embedder = None
     annotator.image_processor = None
 
     def process_batch(batch, fh):

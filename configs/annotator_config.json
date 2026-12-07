@@ -4,6 +4,14 @@
         "pooling_method": "mean",
         "text_prefix": "query: "
     },
+    "clustering_embedder": {
+        "model_name": "BAAI/bge-m3",
+        "key": "bge_m3",
+        "pooling_method": "cls",
+        "text_prefix": "",
+        "max_length": 128,
+        "batch_size": 32
+    },
     "text_processor": {
         "rm_substrings": [
         ],

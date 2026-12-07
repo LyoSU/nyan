@@ -977,6 +977,10 @@ class Cluster:
     def asdict(self) -> dict[str, Any]:
         docs = [d.asdict(is_short=True) for d in self.docs]
         annotation_doc = self.annotation_doc.asdict()
+        # The e5 vector stays: relations, the editor and media read it off the
+        # stored annotation document. The clustering one is read by nothing
+        # after the clusterer, and would be another 1 024 floats per post.
+        annotation_doc.pop("clustering_embedding", None)
         first_doc = self.first_doc.asdict(is_short=True)
         # Whatever analysis exists, without asking for it: `self.summary` calls
         # the LLM on demand, which would make serializing a cluster a network

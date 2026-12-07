@@ -130,7 +130,7 @@ def channels(channels_info_path) -> Channels:
 
 
 def build_snapshot_annotator(config_path: str, channels: Channels, tmp_dir: Path) -> Annotator:
-    """The shipped annotator, minus the student model.
+    """The shipped annotator, minus the student model and the clustering encoder.
 
     The snapshot was taken with the older category head, and CI has no student
     model to download, so there it falls back to that head anyway. Removing the
@@ -143,6 +143,10 @@ def build_snapshot_annotator(config_path: str, channels: Channels, tmp_dir: Path
     with open(config_path) as r:
         config = json.load(r)
     config.pop("student", None)
+    # Taken with e5 alone, like everything the snapshot clusters: BGE-M3 is
+    # 2.3 GB to download, and the clusterer falls back to e5 at its own
+    # threshold for documents that have no clustering vector.
+    config.pop("clustering_embedder", None)
     path = tmp_dir / "annotator_config.json"
     path.write_text(json.dumps(config))
     return Annotator(str(path), channels)

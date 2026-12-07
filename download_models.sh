@@ -34,7 +34,8 @@ if [ ! -f "models/lid.176.bin" ]; then
     exit 1
 fi
 
-# SigLIP 2 і multilingual-e5-base transformers тягне у свій кеш при першому
-# запуску, тому окремого кроку для них тут немає.
+# SigLIP 2, multilingual-e5-base і BGE-M3 (вектор для кластеризації, ~2.3 ГБ)
+# transformers тягне у свій кеш при першому запуску, тому окремого кроку для них
+# тут немає.
 
 echo "✅ Моделі успішно завантажені"

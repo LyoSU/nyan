@@ -41,6 +41,18 @@ class Annotator:
             config = json.load(r)
 
         self.embedder = Embedder(**config["embedder"])
+
+        # A second text encoder, for the clusterer alone: see
+        # `Clusterer.select_vectors` for why grouping posts needs a different
+        # model from everything else that reads `embedding`. `key` names the
+        # vectors it writes, so a later model swap is noticed rather than its
+        # vectors being compared with the old ones.
+        self.clustering_embedder: Embedder | None = None
+        self.clustering_embedding_key: str | None = None
+        if "clustering_embedder" in config:
+            clustering_config = dict(config["clustering_embedder"])
+            self.clustering_embedding_key = str(clustering_config.pop("key"))
+            self.clustering_embedder = Embedder(**clustering_config)
         self.text_processor = TextProcessor(config["text_processor"])
         self.tokenizer = Tokenizer(**config.get("tokenizer", {}))
 
@@ -118,6 +130,10 @@ class Annotator:
             for step in post_pipeline:
                 doc = step(doc)
             processed_docs.append(doc)
+
+        # After the category, so that posts about to be dropped as not news are
+        # not encoded a second time for nothing.
+        self.fill_clustering_embeddings(processed_docs)
 
         # Last, and batched rather than a step per document: it is the one
         # network call in the pipeline, and it runs its requests in parallel
@@ -257,6 +273,41 @@ class Annotator:
         for d, embedding in zip(ready_docs, embeddings, strict=True):
             d.embedding = embedding.numpy().tolist()
         return ready_docs
+
+    def fill_clustering_embeddings(self, docs: list[Document]) -> list[Document]:
+        """Add the clustering vector where it is missing or from another model.
+
+        Runs on fresh annotations and, from the daemon, on ones read back from
+        Mongo: those written before the clustering embedder existed have no
+        vector, and they stay in the window for as long as `documents_offset`.
+        Filling them here, batched, is what keeps the clusterer from having to
+        mix them with e5 vectors or fall back to e5 for the whole window.
+
+        The same text as `embedding` gets — `patched_text` before boilerplate
+        stripping — which is also what the threshold was calibrated on.
+        Documents that will be discarded anyway are skipped; they never reach
+        the clusterer. Returns the documents that were filled, so the caller
+        can write exactly those back.
+        """
+        if self.clustering_embedder is None:
+            return []
+        key = self.clustering_embedding_key
+        todo = [
+            doc
+            for doc in docs
+            if doc.patched_text
+            and not doc.is_discarded()
+            and (not doc.clustering_embedding or doc.clustering_embedding_key != key)
+        ]
+        if not todo:
+            return []
+        texts = [doc.patched_text or "" for doc in todo]
+        embeddings = self.clustering_embedder(texts)
+        for doc, embedding in zip(todo, embeddings, strict=True):
+            doc.clustering_embedding = embedding.numpy().tolist()
+            doc.clustering_embedding_key = key
+        logging.info("Clustering vectors calculated for %d documents", len(todo))
+        return todo
 
     def predict_language(self, doc: Document) -> Document:
         if not self.lang_detector:

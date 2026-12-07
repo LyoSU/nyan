@@ -105,6 +105,15 @@ class Document(Serializable):
     tokens: str | None = None
     embedding: list[float] | None = None
     embedding_key: str = "multilingual_e5_base"
+    #: A second text vector, from the model the clusterer groups posts by
+    #: (BGE-M3, see `Clusterer.select_vectors`), and its name. Only the
+    #: clusterer reads it; everything else stays on `embedding`, whose
+    #: thresholds and classifier were tuned on e5. Outside CURRENT_VERSION:
+    #: an annotation cached without it gets just this vector added
+    #: (`Annotator.fill_clustering_embeddings`) instead of the whole window
+    #: being re-annotated. Dropped from stored clusters, like `embedding`.
+    clustering_embedding: list[float] | None = None
+    clustering_embedding_key: str | None = None
     embedded_images: Sequence[dict[str, Any]] = tuple()
     #: `{"url": <video url>, "embedding": <vector of its still>}` per video whose
     #: still could be fetched. Keyed by the video's own url, not the still's, so
@@ -192,6 +201,7 @@ class Document(Serializable):
         if is_short:
             record.pop("text")
             record.pop("embedding")
+            record.pop("clustering_embedding")
         return record
 
     @property
