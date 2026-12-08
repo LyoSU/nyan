@@ -102,3 +102,15 @@ def test_a_document_does_not_share_lists_with_the_cached_record(monkeypatch):
 
     done, _ = read_annotated_documents_mongo("mongo.json", docs, cache=cache)
     assert done[0].embedding == [1.0, 0.0]
+
+
+def test_a_video_without_a_still_does_not_ask_for_annotation_again():
+    stored = make_doc(issue="main", groups={"main": "blue"}, version=CURRENT_VERSION)
+    fresh = make_doc(videos=("a.mp4",), video_thumbs=("",))
+    assert not stored.is_reannotation_needed(fresh, is_known_channel=True)
+
+
+def test_a_video_whose_still_was_never_embedded_asks_for_annotation_again():
+    stored = make_doc(issue="main", groups={"main": "blue"}, version=CURRENT_VERSION)
+    fresh = make_doc(videos=("a.mp4",), video_thumbs=("thumb-a.jpg",))
+    assert stored.is_reannotation_needed(fresh, is_known_channel=True)

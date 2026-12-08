@@ -167,7 +167,13 @@ class Document(Serializable):
         # sake of the few documents that carry video — and without it a stored
         # annotation only gains the vector if the post's text happens to change,
         # which for video posts is rarely.
-        if new_doc.video_thumbs and not self.embedded_videos:
+        #
+        # Only a video that has a still counts: Telegram renders none for some,
+        # the crawler stores those as "", and `("",)` is truthy. Such a post can
+        # never gain a vector, so asking for it again re-annotated it on every
+        # iteration — five posts were a third of all annotation work (Dec 2026).
+        has_still = any(thumb for _, thumb in zip(new_doc.videos, new_doc.video_thumbs))
+        if has_still and not self.embedded_videos:
             return True
         return new_doc.text != self.text
 
