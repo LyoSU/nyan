@@ -229,7 +229,10 @@ def read_documents_mongo(
 
 
 def read_annotated_documents_mongo(
-    mongo_config_path: str, docs: list[Document], channels: "Channels | None" = None
+    mongo_config_path: str,
+    docs: list[Document],
+    channels: "Channels | None" = None,
+    cache: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[list[Document], list[Document]]:
     """Split `docs` into those already annotated in Mongo and those still to do.
 
@@ -240,15 +243,28 @@ def read_annotated_documents_mongo(
     `channels` lets a stored annotation be recognized as damaged: one that has
     no issue although its channel is configured has to be redone. Without it the
     check cannot tell that case apart from a channel nobody configured.
+
+    `cache` (url → stored record), kept by the caller across iterations, spares
+    re-reading what an earlier iteration already read: only urls it lacks go to
+    Mongo, and it is left holding exactly this call's records. Each record
+    carries two text vectors, so the whole window was ~100 MB off Mongo and
+    8–16 s every iteration (Dec 2026) for the few dozen posts that were new.
+    The caller drops the urls it writes, so a rewritten annotation is read back.
     """
     collection = get_annotated_documents_collection(mongo_config_path)
 
-    url2annotated: dict[str, dict[str, Any]] = dict()
     urls = [normalize_url(doc.url) for doc in docs]
-    batches = list(gen_batch(urls, MONGO_BATCH_SIZE))
+    url2annotated: dict[str, dict[str, Any]] = dict()
+    if cache is not None:
+        url2annotated = {url: cache[url] for url in urls if url in cache}
+    missing = list(dict.fromkeys(url for url in urls if url not in url2annotated))
+    batches = list(gen_batch(missing, MONGO_BATCH_SIZE))
     for batch in tqdm(batches, desc="Reading annotated docs from Mongo"):
         for record in collection.find({"url": {"$in": batch}}):
             url2annotated[record["url"]] = record
+    if cache is not None:
+        cache.clear()
+        cache.update(url2annotated)
 
     annotated_docs = []
     remaining_docs = []
@@ -258,7 +274,11 @@ def read_annotated_documents_mongo(
             remaining_docs.append(doc)
             continue
 
-        annotated_doc_loaded: Document = Document.fromdict(annotated_doc)
+        # Lists copied: `fromdict` shares them with the record, and the record
+        # may be the cached one the next iteration reads again.
+        annotated_doc_loaded: Document = Document.fromdict(
+            {k: list(v) if isinstance(v, list) else v for k, v in annotated_doc.items()}
+        )
         is_known_channel = channels is not None and doc.channel_id in channels
         if annotated_doc_loaded.is_reannotation_needed(
             doc, is_known_channel=is_known_channel

@@ -1,4 +1,5 @@
-from nyan.document import CURRENT_VERSION, Document
+from nyan.document import CURRENT_VERSION, Document, read_annotated_documents_mongo
+from nyan.util import normalize_url
 
 
 def make_doc(**kwargs) -> Document:
@@ -43,3 +44,61 @@ def test_no_reannotation_loop_for_channels_absent_from_config():
     """
     stored = make_doc(issue=None, groups={}, version=CURRENT_VERSION)
     assert not stored.is_reannotation_needed(make_doc(), is_known_channel=False)
+
+
+class FakeAnnotatedCollection:
+    """Answers `find({"url": {"$in": [...]}})` from a dict and records what was asked."""
+
+    def __init__(self, records: list[dict]) -> None:
+        self.records = {r["url"]: r for r in records}
+        self.asked: list[str] = []
+
+    def find(self, query: dict) -> list[dict]:
+        urls = query["url"]["$in"]
+        self.asked += urls
+        return [dict(self.records[u]) for u in urls if u in self.records]
+
+
+def stored_record(post_id: int) -> dict:
+    doc = make_doc(
+        url=f"https://t.me/uniannet/{post_id}",
+        post_id=post_id,
+        issue="main",
+        groups={"main": "blue"},
+        version=CURRENT_VERSION,
+        embedding=[1.0, 0.0],
+        patched_text="Якийсь достатньо довгий текст новини",
+    )
+    record = doc.asdict()
+    record["url"] = normalize_url(doc.url)
+    return record
+
+
+def test_cached_annotations_are_not_read_from_mongo_again(monkeypatch):
+    collection = FakeAnnotatedCollection([stored_record(1), stored_record(2)])
+    monkeypatch.setattr("nyan.document.get_annotated_documents_collection", lambda path: collection)
+    cache: dict = {}
+    docs = [make_doc(url=f"https://t.me/uniannet/{i}", post_id=i) for i in (1, 2, 3)]
+
+    done, todo = read_annotated_documents_mongo("mongo.json", docs, cache=cache)
+    assert len(done) == 2 and len(todo) == 1
+    assert len(collection.asked) == 3
+
+    collection.asked.clear()
+    done, todo = read_annotated_documents_mongo("mongo.json", docs[1:], cache=cache)
+    assert len(done) == 1 and len(todo) == 1
+    assert collection.asked == [normalize_url(docs[2].url)], "only the url never found is asked again"
+    assert set(cache) == {normalize_url(docs[1].url)}, "the cache keeps this call's records only"
+
+
+def test_a_document_does_not_share_lists_with_the_cached_record(monkeypatch):
+    collection = FakeAnnotatedCollection([stored_record(1)])
+    monkeypatch.setattr("nyan.document.get_annotated_documents_collection", lambda path: collection)
+    cache: dict = {}
+    docs = [make_doc()]
+
+    done, _ = read_annotated_documents_mongo("mongo.json", docs, cache=cache)
+    done[0].embedding.append(9.0)
+
+    done, _ = read_annotated_documents_mongo("mongo.json", docs, cache=cache)
+    assert done[0].embedding == [1.0, 0.0]

@@ -308,7 +308,7 @@ def test_the_daemon_fills_cached_annotations_and_writes_them_back(
 
     monkeypatch.setattr(
         "nyan.daemon.read_annotated_documents_mongo",
-        lambda path, docs, channels: ([cached], [fresh_input]),
+        lambda path, docs, channels, cache: ([cached], [fresh_input]),
     )
     monkeypatch.setattr(
         "nyan.daemon.write_annotated_documents_mongo",
@@ -318,6 +318,7 @@ def test_the_daemon_fills_cached_annotations_and_writes_them_back(
     daemon = object.__new__(Daemon)
     daemon.annotator = FakeAnnotator()  # type: ignore[assignment]
     daemon.channels = None  # type: ignore[assignment]
+    daemon.annotation_cache = {}
 
     docs = daemon.annotate_documents([cached, fresh_input], "mongo.json")
 

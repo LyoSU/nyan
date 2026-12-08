@@ -203,6 +203,9 @@ class Daemon:
     ) -> None:
         self.client = TelegramClient(client_config_path)
         self.channels = Channels(channels_info_path)
+        # Stored annotations read in the last iteration, by normalized url; see
+        # `read_annotated_documents_mongo`.
+        self.annotation_cache: dict[str, dict[str, Any]] = {}
         self.annotator = Annotator(annotator_config_path, self.channels)
         self.clusterer = Clusterer(clusterer_config_path)
         self.renderer = Renderer(renderer_config_path, self.channels)
@@ -410,6 +413,11 @@ class Daemon:
             if cnt <= 1 and not channel.disabled and channel.issue == "main":
                 logging.warning("Only %d docs from channel %s", cnt, channel_id)
 
+    def forget_annotations(self, docs: list[Document]) -> None:
+        """Drop just-written annotations from the cache: the next read takes Mongo's copy."""
+        for doc in docs:
+            self.annotation_cache.pop(normalize_url(doc.url), None)
+
     def annotate_documents(
         self, docs: list[Document], mongo_config_path: str | None
     ) -> list[Document]:
@@ -417,7 +425,7 @@ class Daemon:
         remaining_docs = docs
         if mongo_config_path:
             all_annotated_docs, remaining_docs = read_annotated_documents_mongo(
-                mongo_config_path, docs, self.channels
+                mongo_config_path, docs, self.channels, self.annotation_cache
             )
             logging.info(
                 "%d docs already annotated, %d docs to annotate",
@@ -432,12 +440,14 @@ class Daemon:
         refilled = self.annotator.fill_clustering_embeddings(all_annotated_docs)
         if refilled and mongo_config_path:
             write_annotated_documents_mongo(mongo_config_path, refilled)
+            self.forget_annotations(refilled)
 
         if remaining_docs:
             annotated_docs = self.annotator(remaining_docs)
             all_annotated_docs += annotated_docs
             if mongo_config_path:
                 write_annotated_documents_mongo(mongo_config_path, annotated_docs)
+                self.forget_annotations(annotated_docs)
 
         if mongo_config_path:
             # After writing, not before: an iteration that adds annotations should
