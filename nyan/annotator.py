@@ -362,8 +362,14 @@ class Annotator:
         applies unchanged.
 
         Filed under the video url rather than the still's, because that is what
-        `Cluster.media` has in hand. Stills that failed to fetch simply have no
-        entry, and such a video is then kept on url identity alone.
+        `Cluster.media` has in hand. A still that failed to fetch gets an entry
+        with no vector — readers take the fields with `.get`, so it counts as
+        absent and the video is kept on url identity alone — and the entry is
+        what records the attempt. Without it a post whose every still was
+        unreadable had no `embedded_videos`, `is_reannotation_needed` asked for
+        it again, and the whole post was re-annotated, both text encoders
+        included, on every iteration for as long as it stayed in the window
+        (Dec 2026: one dead telesco.pe still, retried each minute all morning).
         """
         assert self.image_processor
         thumbs = list(doc.video_thumbs)
@@ -379,8 +385,12 @@ class Annotator:
         # Listing the fields instead would drop whatever is added next — which
         # is what happened to the hashes, the quality and the signature: they
         # reached photos and silently never reached video.
-        return [
-            {**item, "url": by_thumb[item["url"]], "thumb": item["url"]}
+        read = {
+            item["url"]: {**item, "url": by_thumb[item["url"]], "thumb": item["url"]}
             for item in embedded
             if item["url"] in by_thumb
+        }
+        return [
+            read.get(thumb) or {"url": video, "thumb": thumb}
+            for thumb, video in by_thumb.items()
         ]

@@ -80,7 +80,7 @@ def test_a_video_without_a_still_is_not_embedded() -> None:
     assert embedded == []
 
 
-def test_a_still_that_could_not_be_fetched_is_skipped() -> None:
+def test_a_still_that_could_not_be_fetched_has_no_vector() -> None:
     """Its video then falls back to url identity, which is the old behaviour."""
     annotator, _ = video_annotator()
 
@@ -88,4 +88,18 @@ def test_a_still_that_could_not_be_fetched_is_skipped() -> None:
         video_doc(("a.mp4", "b.mp4"), ("dead-thumb.jpg", "thumb-b.jpg"))
     )
 
-    assert [item["url"] for item in embedded] == ["b.mp4"]
+    assert [item["url"] for item in embedded] == ["a.mp4", "b.mp4"]
+    assert "embedding" not in embedded[0]
+    assert embedded[1]["embedding"] == [1.0, 0.0]
+
+
+def test_a_post_whose_still_failed_is_not_annotated_again() -> None:
+    """The failed attempt is on record, so the next iteration keeps the annotation."""
+    annotator, _ = video_annotator()
+    doc = video_doc(("a.mp4",), ("dead-thumb.jpg",))
+    doc.text = "Текст поста"
+    doc.embedded_videos = annotator.process_video_thumbs(doc)
+
+    fresh = video_doc(("a.mp4",), ("dead-thumb.jpg",))
+    fresh.text = "Текст поста"
+    assert not doc.is_reannotation_needed(fresh)
