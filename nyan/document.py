@@ -50,6 +50,12 @@ class Document(Serializable):
     pub_time: int
     pub_time_dt: datetime | None = None
     text: str | None = None
+    #: The post as the channel formatted it: `text`'s source reduced to entity
+    #: tags (bold, italic, links, quotes, spoilers…) by `entity_html` in the
+    #: spider. For showing the original to a reader; nothing here reads it.
+    #: Dropped from stored clusters like `text` — the site reads it off the
+    #: `documents` collection by url, for the one story it is rendering.
+    html: str | None = None
     fetch_time: int | None = None
     images: Sequence[str] = tuple()
     links: Sequence[str] = tuple()
@@ -206,6 +212,7 @@ class Document(Serializable):
         record = super().asdict()
         if is_short:
             record.pop("text")
+            record.pop("html", None)
             record.pop("embedding")
             record.pop("clustering_embedding")
         return record

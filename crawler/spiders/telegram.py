@@ -10,6 +10,8 @@ from typing import Any
 
 import scrapy
 import html2text
+import lxml.html
+from html import escape
 from scrapy.http import Response
 
 
@@ -225,6 +227,62 @@ def find_message_text(post_element: Any) -> Any | None:
             continue
         return node
     return None
+
+
+# The formatting a channel can put on a post, as Telegram's preview renders it.
+# Everything else in the text node is the preview's own scaffolding: emoji
+# sprites, custom-emoji wrappers, confirm() handlers on every link.
+ENTITY_TAGS = frozenset(
+    {"b", "strong", "i", "em", "u", "s", "del", "code", "pre", "a", "blockquote", "br", "tg-spoiler"}
+)
+ENTITY_LINK_SCHEMES = ("http://", "https://", "tg://")
+
+
+def entity_html(fragment: str) -> str:
+    """The post's text node reduced to its entities, as small safe HTML.
+
+    `text` is what clustering and the model read, and it has to stay plain:
+    `html2text` drops emphasis and links on purpose. But a reader looking at the
+    original post should see it the way the channel wrote it — the bold lead,
+    the quote, which words were the link — and none of that survives in `text`.
+    So the formatting is kept beside it rather than in it.
+
+    Whitelist, not blacklist: an unknown tag is unwrapped (its text kept), an
+    unknown attribute dropped. The only attributes that survive are a link's
+    `href`, and only for web and `tg:` urls, and a quote's `expandable` flag.
+    Emoji come out as the characters themselves — the preview draws them as
+    sprites, and custom emoji as a sprite of their plain fallback — so the site
+    needs no image for any of them.
+    """
+    root = lxml.html.fragment_fromstring(fragment, create_parent="div")
+    inner = root[0] if len(root) == 1 and "tgme_widget_message_text" in (root[0].get("class") or "") else root
+    for node in list(inner.iter()):
+        if node is inner or not isinstance(node.tag, str):
+            continue
+        classes = (node.get("class") or "").split()
+        if node.tag == "i" and "emoji" in classes:
+            # `clear()` would take the tail with it — the space after the emoji.
+            text, tail = node.text_content(), node.tail
+            node.clear()
+            node.text, node.tail = text, tail
+            node.drop_tag()
+            continue
+        if node.tag == "span" and "tg-spoiler" in classes:
+            node.tag = "tg-spoiler"
+        if node.tag not in ENTITY_TAGS:
+            node.drop_tag()
+            continue
+        href = node.get("href", "") if node.tag == "a" else ""
+        expandable = node.tag == "blockquote" and node.get("expandable") is not None
+        node.attrib.clear()
+        if href.startswith(ENTITY_LINK_SCHEMES):
+            node.set("href", href)
+        if expandable:
+            node.set("expandable", "")
+    html = (inner.text and escape(inner.text, quote=False) or "") + "".join(
+        lxml.html.tostring(child, encoding="unicode") for child in inner
+    )
+    return html.replace("\xa0", " ").strip()
 
 
 # `background-image: url(...)`, with single quotes, double quotes or none — all
@@ -931,6 +989,7 @@ class TelegramSpider(scrapy.Spider):
             return None
 
         item["text"] = self._parse_html(text_element.get())
+        item["html"] = entity_html(text_element.get())
         item["links"] = text_element.css("a::attr(href)").getall()
         item["mentions"] = extract_mentions(item["text"], item["links"])
         item["fetch_time"] = get_current_ts()

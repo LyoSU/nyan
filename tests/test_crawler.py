@@ -27,6 +27,7 @@ from crawler.pipelines import (
     text_hash,
 )
 from crawler.spiders.telegram import (
+    entity_html,
     CHANNEL_STATS_KIND,
     DEFAULT_RECRAWL_TIME,
     MAX_PAGES_PER_CHANNEL,
@@ -1428,3 +1429,27 @@ def test_a_videos_duration_is_recorded(spider: TelegramSpider) -> None:
 
     assert items[1]["videos"] == ["https://cdn.telesco.pe/clip.mp4"]
     assert items[1]["video_durations"] == [83]
+
+
+def test_entity_html_keeps_formatting_and_drops_scaffolding() -> None:
+    # Trimmed from https://t.me/DeepStateUA/24192 and t.me/insiderUKR/140453,
+    # as the preview serves them: emoji as sprites, custom emoji wrapped, every
+    # link carrying a confirm() handler.
+    node = (
+        '<div class="tgme_widget_message_text js-message_text" dir="auto">'
+        '<tg-emoji emoji-id="5436341901290658109"><i class="emoji" style="background-image:url(\'x.png\')">'
+        "<b>🛢</b></i></tg-emoji> <b>Видобуток нафти впав</b><br/><br/>Про це йдеться у "
+        '<a href="https://www.iea.org/report" target="_blank" onclick="return confirm(1)">звіті</a>'
+        ' і <a href="javascript:alert(1)">тут</a>.<br/>'
+        '<blockquote expandable="">«Цитата» з <b>жирним</b> і <span class="tg-spoiler">секретом</span></blockquote>'
+        "</div>"
+    )
+    assert entity_html(node) == (
+        "🛢 <b>Видобуток нафти впав</b><br><br>Про це йдеться у "
+        '<a href="https://www.iea.org/report">звіті</a> і <a>тут</a>.<br>'
+        '<blockquote expandable="">«Цитата» з <b>жирним</b> і <tg-spoiler>секретом</tg-spoiler></blockquote>'
+    )
+
+
+def test_entity_html_of_plain_text_is_the_escaped_text() -> None:
+    assert entity_html('<div class="tgme_widget_message_text">1 &lt; 2 &amp; так</div>') == "1 &lt; 2 &amp; так"
