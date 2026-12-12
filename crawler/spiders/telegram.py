@@ -229,6 +229,15 @@ def find_message_text(post_element: Any) -> Any | None:
     return None
 
 
+# How much of the post being replied to is kept: the strip shows one line.
+REPLY_TEXT_LIMIT = 200
+
+
+def squash(parts: list[str]) -> str:
+    """Text nodes joined with their whitespace runs collapsed."""
+    return " ".join("".join(parts).split())
+
+
 # The formatting a channel can put on a post, as Telegram's preview renders it.
 # Everything else in the text node is the preview's own scaffolding: emoji
 # sprites, custom-emoji wrappers, confirm() handlers on every link.
@@ -1027,9 +1036,20 @@ class TelegramSpider(scrapy.Spider):
         reply_element = post_element.css(reply_path)
         if reply_element:
             item["reply_to"] = reply_element.get()
+            # Who is being answered and the first words of it, so a reader of
+            # the original sees what it replies to without opening a second
+            # post — the same strip Telegram draws above the text.
+            reply = post_element.css("a.tgme_widget_message_reply")
+            item["reply_name"] = squash(reply.css(".tgme_widget_message_author_name ::text").getall())
+            item["reply_text"] = squash(reply.css(".js-message_reply_text ::text").getall())[:REPLY_TEXT_LIMIT]
         forward_element = post_element.css(forward_path)
         if forward_element:
             item["forward_from"] = forward_element.get()
+        # The source's display name, which `forward_from` (a url) lacks — and the
+        # only trace of a forward from a hidden account, which has no url at all.
+        forward_name = squash(post_element.css(".tgme_widget_message_forwarded_from_name ::text").getall())
+        if forward_name:
+            item["forward_name"] = forward_name
 
         return item
 

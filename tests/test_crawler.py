@@ -33,6 +33,7 @@ from crawler.spiders.telegram import (
     MAX_PAGES_PER_CHANNEL,
     MAX_RECRAWL_TIME,
     TelegramSpider,
+    html2text_setup,
     extract_images,
     extract_mentions,
     get_current_ts,
@@ -1453,3 +1454,31 @@ def test_entity_html_keeps_formatting_and_drops_scaffolding() -> None:
 
 def test_entity_html_of_plain_text_is_the_escaped_text() -> None:
     assert entity_html('<div class="tgme_widget_message_text">1 &lt; 2 &amp; так</div>') == "1 &lt; 2 &amp; так"
+
+
+def test_parse_post_keeps_reply_and_forward_names() -> None:
+    # Trimmed from t.me/censor_net/112035 (a reply) and a forwarded post.
+    html = (
+        '<div class="tgme_widget_message" data-post="censor_net/112035">'
+        '<div class="tgme_widget_message_forwarded_from accent_color">Forwarded from&nbsp;'
+        '<a class="tgme_widget_message_forwarded_from_name" href="https://t.me/oboronka">'
+        '<span dir="auto">Оборонка</span></a></div>'
+        '<a class="tgme_widget_message_reply" href="https://t.me/censor_net/112009">'
+        '<div class="tgme_widget_message_author accent_color">'
+        '<span class="tgme_widget_message_author_name">Цензор.НЕТ</span></div>'
+        '<div class="tgme_widget_message_text js-message_reply_text">'
+        '<i class="emoji"><b>🇷🇸</b></i> Вибух на\n   заводі</div></a>'
+        '<div class="tgme_widget_message_text js-message_text">Текст</div>'
+        '<span class="tgme_widget_message_views">1.2K</span>'
+        '<time class="time" datetime="2026-12-12T16:35:00+00:00"></time>'
+        "</div>"
+    )
+    spider = TelegramSpider.__new__(TelegramSpider)
+    spider.html2text = html2text_setup()
+    post = Selector(text=html).css("div.tgme_widget_message")[0]
+    item = spider._parse_post(post, "https://t.me/censor_net/112035")
+    assert item is not None
+    assert item["reply_name"] == "Цензор.НЕТ"
+    assert item["reply_text"] == "🇷🇸 Вибух на заводі"
+    assert item["forward_name"] == "Оборонка"
+    assert item["text"] == "Текст."
