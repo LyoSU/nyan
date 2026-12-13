@@ -1,8 +1,10 @@
 import json
+import logging
 from functools import cache
 from typing import Any
 
-from pymongo import MongoClient
+from pymongo import MongoClient, ReturnDocument
+from pymongo.errors import PyMongoError
 from pymongo.database import Database
 from pymongo.collection import Collection
 
@@ -128,3 +130,66 @@ def get_rank_shadow_collection(mongo_config_path: str) -> Collection[dict[str, A
     nothing, and can be dropped once the signals are either in the ranker or out.
     """
     return get_collection(mongo_config_path, "rank_shadow_collection_name", "rank_shadow")
+
+
+CLID_COUNTER_ID = "clid"
+
+
+def get_counters_collection(mongo_config_path: str) -> Collection[dict[str, Any]]:
+    return get_collection(mongo_config_path, "counters_collection_name", "counters")
+
+
+def next_clid(
+    counters: Collection[dict[str, Any]], clusters: Collection[dict[str, Any]]
+) -> int:
+    """A cluster id no other process has been or will be given.
+
+    The id used to come from `Clusters.max_clid`, a counter in the memory of
+    whichever process held it, seeded from the clusters that process happened to
+    load. Two processes writing to one database — a second daemon, a worktree run
+    against production — each counted up from the same maximum and handed out
+    the same ids. The clusters are written with `replace_one(upsert=True)` keyed
+    on `clid`, so the later story silently replaced the earlier one: the
+    channel's link to «Іспанія відповіла Трампу…» opened a story about a border
+    checkpoint, and with both processes re-saving their own version the document
+    flipped between the two, which the site's five-minute page cache turned into
+    a redirect loop that Search Console reported on 202 URLs.
+
+    One atomic update now issues every id. It also takes the largest `clid`
+    already stored as a floor, so the counter needs no seeding, and a database
+    whose ids were written by the old in-memory counter (or restored from a
+    dump) can never be handed one of them again.
+    """
+    newest = clusters.find_one({}, {"clid": 1}, sort=[("clid", -1)])
+    floor = int(newest["clid"]) if newest and newest.get("clid") is not None else 0
+    doc = counters.find_one_and_update(
+        {"_id": CLID_COUNTER_ID},
+        [{"$set": {"seq": {"$add": [{"$max": [{"$ifNull": ["$seq", 0]}, floor]}, 1]}}}],
+        upsert=True,
+        return_document=ReturnDocument.AFTER,
+    )
+    assert doc is not None
+    return int(doc["seq"])
+
+
+_clid_index_checked: set[str] = set()
+
+
+def ensure_unique_clid_index(mongo_config_path: str) -> None:
+    """A unique index on `clid`, so two documents can never share one.
+
+    It cannot stop a `replace_one` from overwriting a story, which is why ids
+    come from `next_clid`; it makes the lookup the site does on every story page
+    a single document by construction. Built once per process; a collection that
+    already holds duplicates refuses the index, which is logged rather than
+    allowed to stop the daemon.
+    """
+    if mongo_config_path in _clid_index_checked:
+        return
+    _clid_index_checked.add(mongo_config_path)
+    try:
+        get_clusters_collection(mongo_config_path).create_index(
+            "clid", unique=True, name="clid_unique"
+        )
+    except PyMongoError:
+        logging.exception("Could not create a unique index on clusters.clid")

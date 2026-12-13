@@ -6,7 +6,7 @@ import shutil
 import hashlib
 from pathlib import Path
 from typing import Any, TypeVar, cast
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from collections import Counter as CounterT
 from collections import Counter, defaultdict
 from functools import cached_property
@@ -20,7 +20,12 @@ from nyan.client import MessageId
 from nyan.document import Document, crop_words
 from nyan import media_brief
 from nyan.media import MEDIA_PHOTO, MEDIA_VIDEO, MediaCandidate, MediaItem, select_media
-from nyan.mongo import get_clusters_collection
+from nyan.mongo import (
+    ensure_unique_clid_index,
+    get_clusters_collection,
+    get_counters_collection,
+    next_clid,
+)
 from nyan.title import choose_title
 from nyan.openai import openai_completion, DEFAULT_REASONING_EFFORT
 from nyan.summary import Summary, parse_summary
@@ -1116,6 +1121,10 @@ class Clusters:
         self.clid2cluster: dict[int, Cluster] = dict()
         self.message2cluster: dict[MessageId, Cluster] = dict()
         self.max_clid: int = 60000
+        # Where new ids come from when the clusters live in Mongo: see
+        # `nyan.mongo.next_clid`. `None` keeps the in-memory counter, which is
+        # only safe for a file that one process owns.
+        self.allocate_clid: Callable[[], int] | None = None
 
     def invalidate_caches(self) -> None:
         self.__dict__.pop("urls2messages", None)
@@ -1265,8 +1274,11 @@ class Clusters:
 
     def add(self, cluster: Cluster) -> None:
         if cluster.clid is None:
-            self.max_clid += 1
-            cluster.clid = self.max_clid
+            if self.allocate_clid is not None:
+                cluster.clid = self.allocate_clid()
+            else:
+                self.max_clid += 1
+                cluster.clid = self.max_clid
 
         for message in cluster.messages:
             self.message2cluster[message] = cluster
@@ -1385,6 +1397,9 @@ class Clusters:
             created["$lt"] = until_ts
         clusters_dicts = list(collection.find({"create_time": created}))
         clusters = cls()
+        ensure_unique_clid_index(mongo_config_path)
+        counters = get_counters_collection(mongo_config_path)
+        clusters.allocate_clid = lambda: next_clid(counters, collection)
         for cluster_dict in clusters_dicts:
             clusters.add(Cluster.fromdict(cluster_dict))
         return clusters
