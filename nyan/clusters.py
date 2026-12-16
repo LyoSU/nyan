@@ -18,7 +18,7 @@ from jinja2 import Environment
 from nyan.channels import group_authority, normalize_group
 from nyan.client import MessageId
 from nyan.document import Document, crop_words
-from nyan import media_brief
+from nyan import casualties, media_brief
 from nyan.media import MEDIA_PHOTO, MEDIA_VIDEO, MediaCandidate, MediaItem, select_media
 from nyan.mongo import (
     ensure_unique_clid_index,
@@ -740,14 +740,32 @@ class Cluster:
             stills = media_brief.stills(attachments) if VISION else []
             messages[1]["content"] += media_brief.media_note(attachments, len(stills))
 
+        def read(content: str) -> tuple[dict[str, Any], str | None, Summary]:
+            content = content[content.find("{") : content.rfind("}") + 1]
+            parsed: dict[str, Any] = json.loads(content)
+            headline = parsed.get("headline")
+            headline = headline.strip() if isinstance(headline, str) else None
+            summary = Summary()
+            if is_multi_source:
+                summary = parse_summary(
+                    parsed,
+                    context=self.cropped_title,
+                    # Only the channels this prompt actually showed may be
+                    # credited with a claim.
+                    allowed_channels={doc.channel_id for doc in docs},
+                    layout=laid_out,
+                )
+            return parsed, headline or None, summary
+
         analysis: dict[str, Any] = {"headline": None, "generation": current}
         try:
+            sent = cast(
+                list[dict[str, Any]],
+                [messages[0], media_brief.with_stills(messages[1], stills)],
+            )
             try:
                 content = openai_completion(
-                    messages=cast(
-                        list[dict[str, Any]],
-                        [messages[0], media_brief.with_stills(messages[1], stills)],
-                    ),
+                    messages=sent,
                     response_format={"type": "json_object"},
                     reasoning_effort=DEFAULT_REASONING_EFFORT,
                     # Every call for this prompt shares a system message, so they
@@ -760,27 +778,63 @@ class Cluster:
                 # A gateway or model that refuses pictures costs the post its
                 # pictures, not its text.
                 logging.warning("The author refused the pictures of '%s'", self.cropped_title)
+                sent = cast(list[dict[str, Any]], messages)
                 content = openai_completion(
-                    messages=cast(list[dict[str, Any]], messages),
+                    messages=sent,
                     response_format={"type": "json_object"},
                     reasoning_effort=DEFAULT_REASONING_EFFORT,
                     prompt_cache_key=prompt_name,
                 )
-            content = content[content.find("{") : content.rfind("}") + 1]
-            parsed_content: dict[str, Any] = json.loads(content)
+            parsed_content, headline, summary = read(content)
 
-            headline = parsed_content.get("headline")
-            if isinstance(headline, str) and headline.strip():
-                analysis["headline"] = headline.strip()
+            # Every toll in the post against every document of the story, not
+            # only the ones this prompt showed: a figure a channel gave in an
+            # earlier post of its own is still that channel's figure.
+            mismatches = casualties.check(headline, summary, self.docs)
+            if mismatches:
+                # Asked once more with the mismatch spelled out, rather than
+                # corrected here: which figure is right is read from the
+                # sources, and that is the writer's job, not a regex's.
+                casualties.log(mismatches, self.cropped_title, "asking the writer again")
+                try:
+                    second = openai_completion(
+                        messages=[
+                            *sent,
+                            {"role": "assistant", "content": content},
+                            {"role": "user", "content": casualties.correction(mismatches)},
+                        ],
+                        response_format={"type": "json_object"},
+                        reasoning_effort=DEFAULT_REASONING_EFFORT,
+                        prompt_cache_key=prompt_name,
+                    )
+                    answer = read(second)
+                    if not answer[1] or (is_multi_source and not answer[2]):
+                        raise ValueError("an empty answer")
+                    parsed_content, headline, summary = answer
+                    mismatches = casualties.check(headline, summary, self.docs)
+                except Exception:
+                    # A failed second request leaves the story no worse off
+                    # than without the check: the first answer is settled on
+                    # its own mismatches.
+                    logging.warning(
+                        "Second request failed for '%s', settling the first answer",
+                        self.cropped_title,
+                        exc_info=True,
+                    )
+                settled = casualties.settle(summary, mismatches, self.cropped_title)
+                if settled is None:
+                    # A toll in the headline or the story text itself that the
+                    # sources contradict. Handled as a writer that did
+                    # not answer: a new story is held and asked again on the
+                    # next iteration, a published one keeps the text it went
+                    # out with, which was checked when it was written.
+                    headline = None
+                else:
+                    summary = settled
+
+            if headline:
+                analysis["headline"] = headline
             if is_multi_source:
-                summary = parse_summary(
-                    parsed_content,
-                    context=self.cropped_title,
-                    # Only the channels this prompt actually showed may be
-                    # credited with a claim.
-                    allowed_channels={doc.channel_id for doc in docs},
-                    layout=laid_out,
-                )
                 if summary:
                     analysis["summary"] = summary.asdict()
                 if laid_out:

@@ -9,7 +9,7 @@ import numpy as np
 from numpy.typing import NDArray
 from collections import Counter as CounterT
 
-from nyan import editor
+from nyan import casualties, editor
 from nyan.annotator import Annotator
 from nyan.client import MessageId, TelegramClient
 from nyan.clusters import Cluster, Clusters, configure_author, judged_text_key
@@ -685,9 +685,16 @@ class Daemon:
                 if decision.relation == editor.UPDATE and editable:
                     post.force_rewrite = True
                     post.rewrite_after_update = True
-                    post.updates.append(
-                        {"time": get_current_ts(), "text": decision.change or decision.why}
-                    )
+                    # The reader sees this line over the post ("оновлено о
+                    # 14:20: загиблих троє"), so its toll is held to the
+                    # sources like the post's own. Without one the line still
+                    # says when the post changed.
+                    change = decision.change or decision.why
+                    wrong = casualties.unsupported(change, [*post.docs, *cluster.docs])
+                    if wrong:
+                        casualties.log(wrong, post.cropped_title, "update line left bare")
+                        change = ""
+                    post.updates.append({"time": get_current_ts(), "text": change})
                 elif stale:
                     logging.info(
                         "Late update folded without a reply: %s", cluster.cropped_title

@@ -333,6 +333,29 @@ def test_an_update_leaves_a_line_for_the_reader(monkeypatch: Any) -> None:
     assert parent.updates == [{"time": NOW, "text": "постраждалих п’ятеро"}]
 
 
+def test_an_update_line_with_a_toll_the_sources_do_not_give_is_left_bare(
+    monkeypatch: Any,
+) -> None:
+    """Five hurt are not five dead, on the line over the post as in the post."""
+    daemon = _daemon()
+    parent = _post(66360, "БпЛА влучив у багатоповерхівку в Києві", 1, [1.0, 0.0])
+    _answer(
+        monkeypatch,
+        {"relation": "update", "post": 1, "decision": "publish", "change": "загиблих п’ятеро"},
+    )
+    monkeypatch.setattr("nyan.clusters.get_current_ts", lambda: NOW)
+
+    daemon.send_cluster(
+        _story(["Кількість постраждалих у Києві зросла до п’яти"], [1.0, 0.0]),
+        "main",
+        _posted(parent),
+        None,
+        None,
+    )
+
+    assert parent.updates == [{"time": NOW, "text": ""}]
+
+
 def test_a_late_retelling_of_an_old_post_is_folded_not_replied(monkeypatch: Any) -> None:
     """11 November: the night strike on Saltivka reached the editor at 13:50 from
     sources of 07:56-08:20, and went out as a reply to the 03:35 post."""
