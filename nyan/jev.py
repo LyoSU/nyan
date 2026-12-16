@@ -158,33 +158,51 @@ def connect(timeout: float, api_key: str | None, what: str) -> JevClient | None:
     return JevClient(key, timeout)
 
 
+class Batch:
+    """`jobs`, keyed however the caller likes, running in the background.
+
+    Started on construction and read with `collect`, so the caller can do its
+    own work in between; `in_parallel` is the two back to back. Results are
+    only ever handed back on the caller's thread.
+    """
+
+    def __init__(
+        self, jobs: dict[Any, Callable[[], Any]], workers: int, label: str = "Jev"
+    ) -> None:
+        self.label = label
+        self.pool = ThreadPoolExecutor(workers)
+        self.futures: dict[Future[Any], Any] = {
+            self.pool.submit(job): key for key, job in jobs.items()
+        }
+
+    def collect(self, timeout: float) -> tuple[dict[Any, Any], int, int]:
+        """What came back within `timeout`, how many failed and how many ran out of time.
+
+        Whatever is still queued at the deadline is cancelled; whatever is in
+        flight is left to finish in the background and its answer thrown away.
+        """
+        done, not_done = wait(self.futures, timeout=timeout)
+        self.pool.shutdown(wait=False, cancel_futures=True)
+
+        results: dict[Any, Any] = {}
+        failed = 0
+        for future in done:
+            try:
+                results[self.futures[future]] = future.result()
+            except Exception as error:
+                failed += 1
+                # One line per failure would bury the log when the API is down,
+                # and the first one says what the rest are.
+                if failed == 1:
+                    logging.warning("%s request failed: %s", self.label, error)
+        return results, failed, len(not_done)
+
+
 def in_parallel(
     jobs: dict[Any, Callable[[], Any]], workers: int, budget_seconds: float
 ) -> tuple[dict[Any, Any], int, int]:
-    """Run `jobs`, keyed however the caller likes, within a time budget.
-
-    Returns what came back, how many failed and how many ran out of time.
-    Whatever is still queued at the deadline is cancelled; whatever is in
-    flight is left to finish in the background and its answer thrown away.
-    Results are only ever handed back here, on the caller's thread.
-    """
-    pool = ThreadPoolExecutor(workers)
-    futures: dict[Future[Any], Any] = {pool.submit(job): key for key, job in jobs.items()}
-    done, not_done = wait(futures, timeout=budget_seconds)
-    pool.shutdown(wait=False, cancel_futures=True)
-
-    results: dict[Any, Any] = {}
-    failed = 0
-    for future in done:
-        try:
-            results[futures[future]] = future.result()
-        except Exception as error:
-            failed += 1
-            # One line per failure would bury the log when the API is down,
-            # and the first one says what the rest are.
-            if failed == 1:
-                logging.warning("Jev request failed: %s", error)
-    return results, failed, len(not_done)
+    """Run `jobs` within a time budget: see `Batch`."""
+    return Batch(jobs, workers).collect(budget_seconds)
 
 
 class JevShadow:

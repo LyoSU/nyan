@@ -1358,7 +1358,9 @@ def relation_shadow(out: str = OUT_DIR, days: float = 7) -> None:
     from nyan.mongo import get_relation_shadow_collection
 
     collection = get_relation_shadow_collection(MONGO_CONFIG)
-    records = list(collection.find({"time": {"$gt": since(days)}}, {"_id": 0}))
+    # Decision files a record of its own when Jev had none to join.
+    query = {"time": {"$gt": since(days)}, "jev_verdict": {"$exists": True}}
+    records = list(collection.find(query, {"_id": 0}))
     print(f"{len(records)} judgements in {days} days")
     for site in sorted({r["site"] for r in records}):
         rows = [r for r in records if r["site"] == site]

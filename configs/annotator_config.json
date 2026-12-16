@@ -96,6 +96,13 @@
         "budget_seconds": 60,
         "max_text": 1500
     },
+    "decision_shadow": {
+        "questions_path": "configs/decision_questions.json",
+        "workers": 8,
+        "timeout": 5,
+        "wait_seconds": 3,
+        "max_text": 1500
+    },
     "student": {
         "path": "models/student_e5_multi",
         "not_news_threshold": 0.7

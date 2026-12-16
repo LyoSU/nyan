@@ -63,3 +63,6 @@ tqdm >= 4.66
 
 # Language models
 openai >= 2.0, < 3
+# Gemini Decision, asked in the shadow only (nyan/decision.py), through
+# `client.decisions`; verified on 3.11.
+google-genai >= 3.11, < 4

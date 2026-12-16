@@ -21,5 +21,11 @@
         "facts_changed": 0.9,
         "timeout": 5,
         "budget_seconds": 8
+    },
+    "decision_relation_shadow": {
+        "questions_path": "configs/decision_relation_questions.json",
+        "workers": 3,
+        "timeout": 5,
+        "wait_seconds": 1
     }
 }

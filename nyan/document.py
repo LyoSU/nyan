@@ -142,6 +142,10 @@ class Document(Serializable):
     #: reason `badges` is not: re-embedding a week of posts to fill a field
     #: nobody acts on would buy nothing.
     jev: dict[str, Any] = field(default_factory=dict)
+    #: What Gemini Decision answered about this post, in the same kind of
+    #: shadow — see `nyan/decision.py`. `category` holds the pick and every
+    #: probability. Outside CURRENT_VERSION like `jev`.
+    decision: dict[str, Any] = field(default_factory=dict)
     #: The distilled classifier's other answers — topic, scope, region, role,
     #: significance and the yes/no scores — beside the category it set; see
     #: `nyan/student.py`. Empty when the host has no student model and the

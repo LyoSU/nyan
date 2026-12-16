@@ -116,6 +116,11 @@ services:
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
       # Лише для тіньового Jev в анотаторі (nyan/jev.py): без ключа крок вимкнений.
       - TYPESAFE_API_KEY=${TYPESAFE_API_KEY:-}
+      # Лише для тіньового Gemini Decision (nyan/decision.py): без ключа крок вимкнений.
+      # GEMINI_DECISION_MODEL код теж читає, але тут його немає навмисно: кожна
+      # змінна — ще один ARG у згенерованому Coolify Dockerfile (див.
+      # tests/test_deployment.py), а типове gemini-decision-2 і є потрібне.
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
       - MONGO_HOST=${MONGO_HOST:-}
       - MONGO_PORT=${MONGO_PORT:-27017}
       - MONGO_DATABASE=${MONGO_DATABASE:-main}

@@ -18,6 +18,7 @@ from nyan.channels import Channels
 from nyan.logs import log_new_iteration
 from nyan.publish import notify_published
 from nyan.ranker import Ranker, independent_sources
+from nyan.decision import DecisionRelationShadow, base_relation_record
 from nyan.jev import JevRelationShadow
 from nyan.mongo import get_rank_shadow_collection, get_relation_shadow_collection
 from nyan.rank_shadow import SEEN_TTL, RankShadow, log_records, signals
@@ -188,6 +189,7 @@ class Daemon:
     #: Declared here as well as set in `__init__`, so a daemon assembled without
     #: it — as the tests do, to exercise one method — simply has no shadow.
     relation_shadow: JevRelationShadow | None = None
+    decision_relation_shadow: DecisionRelationShadow | None = None
     rank_shadow: RankShadow | None = None
     mongo_config_path: str | None = None
 
@@ -221,6 +223,10 @@ class Daemon:
 
         if "jev_relation_shadow" in self.config:
             self.relation_shadow = JevRelationShadow(self.config["jev_relation_shadow"])
+        if "decision_relation_shadow" in self.config:
+            self.decision_relation_shadow = DecisionRelationShadow(
+                self.config["decision_relation_shadow"]
+            )
         # Where the relation shadow writes is set per iteration by `__call__`,
         # because the path arrives with the call rather than the constructor.
 
@@ -1213,7 +1219,7 @@ class Daemon:
         return self.judge(cluster, candidates, "publish")
 
     def judge(self, story: Cluster, candidates: list[Cluster], site: str) -> Relation:
-        """The LLM judge's verdict, which is the one acted on, with Jev's recorded beside it.
+        """The LLM judge's verdict, which is the one acted on, with Jev's and Decision's beside it.
 
         `site` names which of the three questions this is — the publish
         boundary, late documents under a post, a loose document joining one —
@@ -1238,17 +1244,26 @@ class Daemon:
         cached = judgments.get(key)
         if cached is not None:
             return cached
+        # Asked before the LLM judge and collected after it, so its answer
+        # arrives while the judge is thinking rather than after.
+        decision = self.decision_relation_shadow
+        pending = decision.start(story, candidates) if decision is not None else None
         relation = judge_relation(story, candidates)
         if relation.verdict != FAILED:
             if len(judgments) >= MAX_JUDGMENTS:
                 judgments.pop(next(iter(judgments)))
             judgments[key] = relation
-        if self.relation_shadow is None or not self.relation_shadow.enabled:
+        jev = self.relation_shadow
+        if (jev is None or not jev.enabled) and pending is None:
             return relation
         try:
-            record = self.relation_shadow(story, candidates, relation, site)
+            record = jev(story, candidates, relation, site) if jev and jev.enabled else None
+            decision_record = decision.collect(pending) if decision is not None else None
+            if decision_record is not None:
+                record = record or base_relation_record(story, relation, site)
+                record["decision_relation"] = decision_record
             if record is not None and self.mongo_config_path:
                 get_relation_shadow_collection(self.mongo_config_path).insert_one(record)
         except Exception:
-            logging.exception("Jev relation shadow failed for '%s'", story.cropped_title)
+            logging.exception("Relation shadow failed for '%s'", story.cropped_title)
         return relation

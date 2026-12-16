@@ -15,6 +15,7 @@ from nyan.classifier import ClassifierHead
 from nyan.embedder import Embedder
 from nyan.text import TextProcessor
 from nyan.image import ImageProcessor
+from nyan.decision import DecisionShadow
 from nyan.jev import JevShadow
 from nyan.rubrics import count_own_posts, RubricDetector
 from nyan.student import Student
@@ -84,6 +85,10 @@ class Annotator:
         if "jev_shadow" in config:
             self.jev_shadow = JevShadow(config["jev_shadow"])
 
+        self.decision_shadow = None
+        if "decision_shadow" in config:
+            self.decision_shadow = DecisionShadow(config["decision_shadow"])
+
         boilerplate_config: dict[str, Any] = config.get("boilerplate", {})
         self.boilerplate_min_docs = boilerplate_config.get(
             "min_docs", DEFAULT_BOILERPLATE_MIN_DOCS
@@ -111,6 +116,11 @@ class Annotator:
                 doc = step(doc)
             processed_docs.append(doc)
         docs = processed_docs
+
+        # Sent now, while the text is clean and the slow local work is still
+        # ahead, and collected at the end: the answers come back while the
+        # embeddings run, so the shadow costs the pipeline next to nothing.
+        decision = self.decision_shadow.start(docs) if self.decision_shadow else None
 
         if self.embedder is not None:
             docs = self.calc_embeddings(docs)
@@ -140,6 +150,8 @@ class Annotator:
         # under a time budget of its own. Its answers change nothing above.
         if self.jev_shadow is not None:
             processed_docs = self.jev_shadow(processed_docs)
+        if self.decision_shadow is not None:
+            self.decision_shadow.finish(decision, processed_docs)
 
         logging.info("Annotated %d documents", len(processed_docs))
         return processed_docs
