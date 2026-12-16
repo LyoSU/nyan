@@ -266,7 +266,9 @@ def summary_blocks(
             )
         elif block.type == nyan_summary.QUOTE:
             if layout and block.fold:
-                blocks.append(rich.expandable_blockquote(block.text, credit=block.author))
+                blocks.append(
+                    rich.expandable_blockquote(rich.paragraph(block.text), credit=block.author)
+                )
             else:
                 blocks.append(
                     rich.blockquote(rich.paragraph(block.text), credit=block.author)
@@ -764,7 +766,9 @@ class Renderer:
                     byline = byline[-1]
                 return [
                     *blocks[:i],
-                    rich.expandable_blockquote(without_quote_marks(body["text"]), credit=byline),
+                    rich.expandable_blockquote(
+                        rich.paragraph(without_quote_marks(body["text"])), credit=byline
+                    ),
                     *blocks[i + 2 :],
                 ]
         return blocks

@@ -207,7 +207,7 @@ def test_a_minor_quoted_post_folds_the_quote(tmp_path: Any, channels: Channels) 
 
     assert post is not None and post.blocks is not None
     quote = [b for b in post.blocks if b["type"] == "expandable_blockquote"]
-    assert quote and "Ціни на пальне" in json.dumps(quote[0]["text"], ensure_ascii=False)
+    assert quote and "Ціни на пальне" in json.dumps(quote[0]["blocks"], ensure_ascii=False)
     assert "credit" in quote[0]
 
 

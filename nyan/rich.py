@@ -120,11 +120,11 @@ def blockquote(*blocks: Block, credit: RichText | None = None) -> Block:
     return block
 
 
-def expandable_blockquote(text: RichText, credit: RichText | None = None) -> Block:
-    """A quotation shown collapsed to a few lines, expanded on tap (Bot API 10.3).
+def expandable_blockquote(*blocks: Block, credit: RichText | None = None) -> Block:
+    """A quotation shown collapsed to a few lines, expanded on tap.
 
-    Unlike `blockquote` it holds text rather than blocks."""
-    block: Block = {"type": "expandable_blockquote", "text": text}
+    Holds blocks, like `blockquote`: Bot API 10.5 replaced its `text` field."""
+    block: Block = {"type": "expandable_blockquote", "blocks": list(blocks)}
     if credit:
         block["credit"] = credit
     return block
