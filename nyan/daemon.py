@@ -2,7 +2,7 @@ import os
 import json
 import logging
 from collections import Counter
-from time import sleep
+from time import monotonic, sleep
 from typing import Any, cast
 
 import numpy as np
@@ -71,6 +71,13 @@ MAX_JUDGMENTS = 4096
 
 # How long to wait before looking for documents again when there are none.
 EMPTY_INPUT_SLEEP_SECONDS = 10
+
+# The shortest time from the start of one pass to the start of the next. A pass
+# re-reads and re-clusters the whole day (some 4,400 documents) for the dozen
+# that arrived since the last one; back to back, on 18 December that was a pass
+# every 80 seconds and one to two cores held all day on a shared host. Three
+# minutes delays a post by two at most. `min_pass_seconds` overrides it.
+DEFAULT_MIN_PASS_SECONDS = 180
 
 # How close a lone document has to be to a published post before it is worth
 # asking whether it belongs there. Measured over a day of production: some forty
@@ -185,6 +192,11 @@ def storyline_posts(
     return result
 
 
+def pass_rest(started: float, now: float, min_pass: float) -> float:
+    """Seconds to wait so that passes start no closer than `min_pass` apart."""
+    return max(0.0, min_pass - (now - started))
+
+
 class Daemon:
     #: Declared here as well as set in `__init__`, so a daemon assembled without
     #: it — as the tests do, to exercise one method — simply has no shadow.
@@ -236,8 +248,13 @@ class Daemon:
         mongo_config_path: str | None,
         posted_clusters_path: str | None,
     ) -> None:
+        min_pass = float(self.config.get("min_pass_seconds", DEFAULT_MIN_PASS_SECONDS))
         while True:
+            started = monotonic()
             self.__call__(input_path, mongo_config_path, posted_clusters_path)
+            rest = pass_rest(started, monotonic(), min_pass)
+            if rest > 0:
+                sleep(rest)
 
     def __call__(
         self,

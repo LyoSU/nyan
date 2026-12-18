@@ -1049,3 +1049,11 @@ def test_held_stories_are_counted_in_one_line_and_turn_into_an_error(
         daemon.held_now.clear()
         daemon.report_holds(now + 32 * 60)
         assert "Held for the LLM: 0" in caplog.text
+
+
+def test_pass_rest_fills_the_pass_up_to_its_minimum() -> None:
+    from nyan.daemon import pass_rest
+
+    assert pass_rest(100.0, 130.0, 180) == 150.0
+    assert pass_rest(100.0, 280.0, 180) == 0.0
+    assert pass_rest(100.0, 400.0, 180) == 0.0
