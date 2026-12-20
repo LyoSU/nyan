@@ -172,24 +172,49 @@ def next_clid(
     return int(doc["seq"])
 
 
-_clid_index_checked: set[str] = set()
+def replace_cluster(clusters: Collection[dict[str, Any]], record: dict[str, Any]) -> None:
+    """Make the stored cluster equal to `record`, or insert it, keyed on `clid`.
+
+    The same result as `replace_one(upsert=True)`, `_id` included, written as a
+    pipeline because of what the oplog gets. A replacement logs the whole
+    document, 400 KB of mostly unchanged vectors, for a view count that moved;
+    for a pipeline the server compares the two versions and logs the difference.
+
+    `$literal` keeps the record data: without it a headline starting with `$`
+    would be read as a field path.
+    """
+    clusters.update_one(
+        {"clid": record["clid"]}, [{"$replaceWith": {"$literal": record}}], upsert=True
+    )
 
 
-def ensure_unique_clid_index(mongo_config_path: str) -> None:
-    """A unique index on `clid`, so two documents can never share one.
+_clusters_indexes_checked: set[str] = set()
 
-    It cannot stop a `replace_one` from overwriting a story, which is why ids
-    come from `next_clid`; it makes the lookup the site does on every story page
-    a single document by construction. Built once per process; a collection that
-    already holds duplicates refuses the index, which is logged rather than
+
+def ensure_clusters_indexes(mongo_config_path: str) -> None:
+    """The indexes on `clusters` that code depends on, built once per process.
+
+    The unique one on `clid` keeps two documents from sharing an id. It cannot
+    stop a write from overwriting a story, which is why ids come from
+    `next_clid`; it makes the lookup the site does on every story page a single
+    document by construction.
+
+    The one on `reply_to_clid` is for the site, which asks for the posts that
+    answer a story on every story page. Without it that question reads every
+    cluster of three days, vectors included, to find none or one.
+
+    A refused index (duplicates already stored, say) is logged rather than
     allowed to stop the daemon.
     """
-    if mongo_config_path in _clid_index_checked:
+    if mongo_config_path in _clusters_indexes_checked:
         return
-    _clid_index_checked.add(mongo_config_path)
+    _clusters_indexes_checked.add(mongo_config_path)
+    collection = get_clusters_collection(mongo_config_path)
     try:
-        get_clusters_collection(mongo_config_path).create_index(
-            "clid", unique=True, name="clid_unique"
-        )
+        collection.create_index("clid", unique=True, name="clid_unique")
     except PyMongoError:
         logging.exception("Could not create a unique index on clusters.clid")
+    try:
+        collection.create_index([("reply_to_clid", 1), ("create_time", 1)])
+    except PyMongoError:
+        logging.exception("Could not create an index on clusters.reply_to_clid")

@@ -21,10 +21,11 @@ from nyan.document import Document, crop_words
 from nyan import casualties, media_brief
 from nyan.media import MEDIA_PHOTO, MEDIA_VIDEO, MediaCandidate, MediaItem, select_media
 from nyan.mongo import (
-    ensure_unique_clid_index,
+    ensure_clusters_indexes,
     get_clusters_collection,
     get_counters_collection,
     next_clid,
+    replace_cluster,
 )
 from nyan.title import choose_title
 from nyan.openai import openai_completion, DEFAULT_REASONING_EFFORT
@@ -1412,8 +1413,7 @@ class Clusters:
         """
         if cluster.clid is None:
             return
-        collection = get_clusters_collection(mongo_config_path)
-        collection.replace_one({"clid": cluster.clid}, cluster.asdict(), upsert=True)
+        replace_cluster(get_clusters_collection(mongo_config_path), cluster.asdict())
 
     def save_to_mongo(self, mongo_config_path: str, only_new: bool = True) -> int:
         collection = get_clusters_collection(mongo_config_path)
@@ -1423,11 +1423,11 @@ class Clusters:
             [cl.fetch_time for cl in self.clid2cluster.values()]
         )
         saved_count = 0
-        for clid, cluster in sorted(self.clid2cluster.items()):
+        for _, cluster in sorted(self.clid2cluster.items()):
             if only_new and max_cluster_fetch_time - cluster.fetch_time > 24 * 3600:
                 continue
             saved_count += 1
-            collection.replace_one({"clid": clid}, cluster.asdict(), upsert=True)
+            replace_cluster(collection, cluster.asdict())
         return saved_count
 
     @classmethod
@@ -1451,7 +1451,7 @@ class Clusters:
             created["$lt"] = until_ts
         clusters_dicts = list(collection.find({"create_time": created}))
         clusters = cls()
-        ensure_unique_clid_index(mongo_config_path)
+        ensure_clusters_indexes(mongo_config_path)
         counters = get_counters_collection(mongo_config_path)
         clusters.allocate_clid = lambda: next_clid(counters, collection)
         for cluster_dict in clusters_dicts:
